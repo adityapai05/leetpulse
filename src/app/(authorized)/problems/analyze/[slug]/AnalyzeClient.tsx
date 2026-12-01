@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useCodeStore } from "@/lib/stores/CodeStore";
 import CodeBlock from "@/components/ui/CodeBlock";
 import {
@@ -16,6 +16,7 @@ export default function AnalyzeClient({ slug }: { slug: string }) {
   const code = useCodeStore((state) => state.code);
   const [analysis, setAnalysis] = useState<any>(null);
   const [notSubmitted, setNotSubmitted] = useState(false);
+  const started = useRef(false);
 
   useEffect(() => {
     if (!slug) return;
@@ -44,11 +45,14 @@ export default function AnalyzeClient({ slug }: { slug: string }) {
     };
 
     // FR-2.6: evaluate only once per Submit click, never on reload
-    const { pendingSubmit, setPendingSubmit, code } = useCodeStore.getState();
+    if (started.current) return;
+    started.current = true;
+
+    const { pendingSubmit, setPendingSubmit } = useCodeStore.getState();
     if (pendingSubmit) {
       setPendingSubmit(false);
       validate();
-    } else if (!code) {
+    } else {
       setNotSubmitted(true);
     }
   }, [slug]);
