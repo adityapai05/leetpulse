@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { formatUtcDate, isProblemDue, toUtcMidnight } from "@/lib/due";
 import { getUserFromCookies } from "@/lib/auth";
 import { runPrompt } from "@/lib/aiClient";
 import { Type } from "@google/genai";
@@ -7,6 +8,14 @@ import Problem from "@/models/Problems";
 import NextPulse from "@/lib/nextPulse";
 import mongoose from "mongoose";
 import getUserModel from "@/models/Users";
+import Attempt from "@/models/Attempts";
+
+// FR-2.1: the only verdicts the app accepts from the AI
+const VALID_VERDICTS = ["Correct", "Incorrect", "Partially Correct"];
+// FR-2.2: largest submission sent to the AI
+const MAX_CODE_LENGTH = 20000;
+// FR-2.4: evaluations allowed per learner per hour
+const HOURLY_LIMIT = 10;
 
 export async function POST(
   req: NextRequest,
@@ -26,8 +35,22 @@ export async function POST(
   // ------------------------------
   // 2. Parse Request Body & Params
   // ------------------------------
-  const body = await req.json();
-  const code = body.code; // user's submitted code
+  const body = await req.json().catch(() => null);
+  const code = body?.code; // user's submitted code
+
+  // FR-2.2: check the input before the database or AI is used
+  if (typeof code !== "string" || !code.trim()) {
+    return NextResponse.json(
+      { error: "Please write some code before submitting." },
+      { status: 400 }
+    );
+  }
+  if (code.length > MAX_CODE_LENGTH) {
+    return NextResponse.json(
+      { error: "Your code is too long. The limit is 20,000 characters." },
+      { status: 413 }
+    );
+  }
   const { slug } = await context.params;
 
   await connectDB(); // connect to MongoDB
@@ -50,31 +73,28 @@ export async function POST(
   }
 
   if (user.id !== process.env.TESTER_MONGODBID) {
-    function toUtcDateOnly(d: Date) {
-      return new Date(
-        Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())
-      );
-    }
-
-    const now = toUtcDateOnly(new Date());
-    const due = toUtcDateOnly(new Date(problemData.dueDate));
-
-    if (now < due) {
+    if (!isProblemDue(problemData.dueDate)) {
       return NextResponse.json(
         {
-          error: `You can solve this problem on or after ${due.toLocaleDateString(
-            "en-GB",
-            {
-              day: "2-digit",
-              month: "short",
-              year: "numeric",
-              timeZone: "UTC",
-            }
+          error: `You can solve this problem on or after ${formatUtcDate(
+            toUtcMidnight(problemData.dueDate)
           )}.`,
         },
         { status: 403 }
       );
     }
+  }
+
+  // FR-2.4: hourly limit, counted from stored attempts
+  const recentAttempts = await Attempt.countDocuments({
+    userId: user.id,
+    createdAt: { $gte: new Date(Date.now() - 60 * 60 * 1000) },
+  });
+  if (recentAttempts >= HOURLY_LIMIT) {
+    return NextResponse.json(
+      { error: "Hourly limit reached. Please try again later." },
+      { status: 429 }
+    );
   }
 
   // ------------------------------
@@ -83,7 +103,7 @@ export async function POST(
   const resultSchema = {
     type: Type.OBJECT,
     properties: {
-      verdict: { type: Type.STRING },
+      verdict: { type: Type.STRING, enum: VALID_VERDICTS },
 
       insights: { type: Type.STRING },
 
@@ -190,6 +210,23 @@ Return ONLY the JSON. No additional text.`,
       { status: 500 }
     );
   }
+
+  // FR-2.1: reject unknown verdicts before XP or progress changes
+  if (!VALID_VERDICTS.includes(aiResult.verdict)) {
+    return NextResponse.json(
+      { error: "AI returned an invalid result. Please try again." },
+      { status: 502 }
+    );
+  }
+
+  // FR-2.7: store the result before progress is updated
+  await Attempt.create({
+    userId: user.id,
+    slug,
+    code,
+    verdict: aiResult.verdict,
+    result: aiResult,
+  });
 
   // ------------------------------
   // 6. Fetch User Data
