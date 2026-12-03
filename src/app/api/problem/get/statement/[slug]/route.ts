@@ -6,6 +6,7 @@ import GlobalProblems from "@/models/GlobalProblems";
 
 import { NextRequest, NextResponse } from "next/server";
 import { getUserFromCookies } from "@/lib/auth";
+import { getQuestions } from "@/lib/questionsCache";
 
 export async function GET(
   req: NextRequest,
@@ -19,6 +20,17 @@ export async function GET(
       return NextResponse.json(
         { error: "Unauthorized Request" },
         { status: 401 }
+      );
+    }
+
+    // FR-2.10: only real LeetCode problems, so nothing is invented for other slugs
+    const known = Object.values(getQuestions() ?? {}).some(
+      (q) => q.slug === slug
+    );
+    if (!known) {
+      return NextResponse.json(
+        { error: "Problem not found." },
+        { status: 404 }
       );
     }
 

@@ -141,6 +141,7 @@ function CodeEditorPanel({ problem, statement }: any) {
   const [language, setLanguage] = useState("cpp");
   const { code, setCode, setPendingSubmit } = useCodeStore();
   const router = useRouter();
+  const [submitting, setSubmitting] = useState(false);
 
   // load preferred language
   useEffect(() => {
@@ -182,6 +183,8 @@ function CodeEditorPanel({ problem, statement }: any) {
   }
 
   function handleSubmit() {
+    if (submitting) return;
+    setSubmitting(true);
     setPendingSubmit(true);
     router.push(`/problems/analyze/${problem.slug}`);
   }
@@ -219,7 +222,12 @@ function CodeEditorPanel({ problem, statement }: any) {
           text={`LeetCode ${problem.problemNo}`}
           onClick={handleRedirect}
         />
-        <Button variant="primary" text="Submit" onClick={handleSubmit} />
+        <Button
+          variant="primary"
+          text="Submit"
+          onClick={handleSubmit}
+          disabled={submitting}
+        />
       </div>
     </div>
   );

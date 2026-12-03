@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useCodeStore } from "@/lib/stores/CodeStore";
 import CodeBlock from "@/components/ui/CodeBlock";
 import {
@@ -16,6 +16,8 @@ export default function AnalyzeClient({ slug }: { slug: string }) {
   const code = useCodeStore((state) => state.code);
   const [analysis, setAnalysis] = useState<any>(null);
   const [notSubmitted, setNotSubmitted] = useState(false);
+  const [savedCode, setSavedCode] = useState("");
+  const started = useRef(false);
 
   useEffect(() => {
     if (!slug) return;
@@ -43,13 +45,33 @@ export default function AnalyzeClient({ slug }: { slug: string }) {
       }
     };
 
+    // Show the last stored attempt (used on reload or Back), without evaluating
+    const showLastAttempt = async () => {
+      try {
+        const res = await fetch(`/api/problem/attempts/${slug}`);
+        const data = await res.json();
+        const latest = data.attempts?.[0];
+        if (res.ok && latest) {
+          setAnalysis(latest.result);
+          setSavedCode(latest.code);
+          return;
+        }
+      } catch {
+        // fall through to the message below
+      }
+      setNotSubmitted(true);
+    };
+
     // FR-2.6: evaluate only once per Submit click, never on reload
-    const { pendingSubmit, setPendingSubmit, code } = useCodeStore.getState();
+    if (started.current) return;
+    started.current = true;
+
+    const { pendingSubmit, setPendingSubmit } = useCodeStore.getState();
     if (pendingSubmit) {
       setPendingSubmit(false);
       validate();
-    } else if (!code) {
-      setNotSubmitted(true);
+    } else {
+      showLastAttempt();
     }
   }, [slug]);
 
@@ -64,7 +86,10 @@ export default function AnalyzeClient({ slug }: { slug: string }) {
   return (
     <div className="flex flex-col gap-2 p-4 m-4 md:flex-row">
       <Analysis analysis={analysis} />
-      <CodeSnippet code={code} message="</> Your submitted code" />
+      <CodeSnippet
+        code={code || savedCode}
+        message="</> Your submitted code"
+      />
     </div>
   );
 }
@@ -84,6 +109,8 @@ function Analysis({ analysis }: { analysis: any }) {
           Your solution is &nbsp;
           {analysis.verdict == "Correct" ? (
             <span className="text-success font-bold">Correct</span>
+          ) : analysis.verdict == "Partially Correct" ? (
+            <span className="text-accent font-bold">Partially Correct</span>
           ) : (
             <span className="text-error font-bold">Incorrect</span>
           )}
